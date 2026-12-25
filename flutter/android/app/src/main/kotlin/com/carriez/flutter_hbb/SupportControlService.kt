@@ -71,52 +71,45 @@ class SupportControlService : Service() {
 
     private fun certsOf(pkg: String): List<String> = NextposCallers.certsOf(packageManager, pkg)
 
-    private fun verifiedInstalled(): Set<String> =
-        ALLOWED.keys.filter { NextposCallers.isAllowed(ALLOWED, it, certsOf(it)) }.toSet()
-
     private fun handle(msg: Message) {
         val pkg = callerPackage(msg)
         val reply = Message.obtain(null, msg.what)
-        // Unlisted packages are refused before any certificate is read.
-        val listed = pkg != null && pkg in ALLOWED
-        if (!listed || !NextposCallers.isAllowed(ALLOWED, pkg, certsOf(pkg!!))) {
-            if (refusalsLogged++ < 20) Log.w(TAG, "refused call ${msg.what} from ${pkg ?: "an unknown caller"}")
-            reply.arg1 = RESULT_REFUSED
-        } else {
-            when (msg.what) {
-                MSG_STATUS -> {
+        // The whole decision is NextposCallers.decide, under unit test (NXTPOSV2RS-73).
+        when (NextposCallers.decide(ALLOWED, pkg, msg.what, ::certsOf)) {
+            NextposCallers.Verdict.REFUSED -> {
+                if (refusalsLogged++ < 20) Log.w(TAG, "refused call ${msg.what} from ${pkg ?: "an unknown caller"}")
+                reply.arg1 = RESULT_REFUSED
+            }
+            NextposCallers.Verdict.UNKNOWN_CALL -> reply.arg1 = RESULT_UNKNOWN_CALL
+            NextposCallers.Verdict.STATUS -> {
+                reply.arg1 = RESULT_OK
+                reply.data = status(pkg!!)
+            }
+            NextposCallers.Verdict.IN_CHARGE_CALL -> {
+                if (msg.what == MSG_SWITCH_ON || msg.what == MSG_SWITCH_OFF) {
+                    NextposSwitch.set(applicationContext, msg.what == MSG_SWITCH_ON)
+                    Log.i(TAG, "support switched ${if (msg.what == MSG_SWITCH_ON) "on" else "off"} by $pkg")
                     reply.arg1 = RESULT_OK
-                    reply.data = status(pkg!!)
-                }
-                MSG_SET_IDS, MSG_HELPER_KEY, MSG_SWITCH_ON, MSG_SWITCH_OFF -> {
-                    if (NextposCallers.inCharge(verifiedInstalled()) != pkg) {
-                        reply.arg1 = RESULT_REFUSED
-                    } else if (msg.what == MSG_SWITCH_ON || msg.what == MSG_SWITCH_OFF) {
-                        NextposSwitch.set(applicationContext, msg.what == MSG_SWITCH_ON)
-                        Log.i(TAG, "support switched ${if (msg.what == MSG_SWITCH_ON) "on" else "off"} by $pkg")
-                        reply.arg1 = RESULT_OK
-                    } else if (msg.what == MSG_SET_IDS) {
-                        val storeId = msg.data?.getString("store_id")
-                        val stationId = msg.data?.getString("station_id")
-                        if (!HeartbeatFormat.validId(storeId) || !HeartbeatFormat.validId(stationId)) {
-                            reply.arg1 = RESULT_BAD_REQUEST
-                        } else {
-                            NextposHeartbeat.setIds(applicationContext, storeId!!, stationId!!)
-                            reply.arg1 = RESULT_OK
-                        }
+                } else if (msg.what == MSG_SET_IDS) {
+                    val storeId = msg.data?.getString("store_id")
+                    val stationId = msg.data?.getString("station_id")
+                    if (!HeartbeatFormat.validId(storeId) || !HeartbeatFormat.validId(stationId)) {
+                        reply.arg1 = RESULT_BAD_REQUEST
                     } else {
-                        // A failing key store must not take the support app down with it.
-                        val key = try {
-                            NextposHeartbeat.helperKeyHex()
-                        } catch (e: Throwable) {
-                            Log.w(TAG, "helper key not available: ${e.javaClass.simpleName}")
-                            null
-                        }
-                        reply.arg1 = if (key == null) RESULT_FAILED else RESULT_OK
-                        if (key != null) reply.data = Bundle().apply { putString("helper_key", key) }
+                        NextposHeartbeat.setIds(applicationContext, storeId!!, stationId!!)
+                        reply.arg1 = RESULT_OK
                     }
+                } else {
+                    // A failing key store must not take the support app down with it.
+                    val key = try {
+                        NextposHeartbeat.helperKeyHex()
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "helper key not available: ${e.javaClass.simpleName}")
+                        null
+                    }
+                    reply.arg1 = if (key == null) RESULT_FAILED else RESULT_OK
+                    if (key != null) reply.data = Bundle().apply { putString("helper_key", key) }
                 }
-                else -> reply.arg1 = RESULT_UNKNOWN_CALL
             }
         }
         try {
@@ -138,7 +131,7 @@ class SupportControlService : Service() {
             putInt("sessions", native.optInt("sessions", 0))
             putBoolean("secret_set", native.optBoolean("secret_set", false))
             putBoolean("screen_ready", MainService.isReady)
-            putBoolean("in_charge", NextposCallers.inCharge(verifiedInstalled()) == caller)
+            putBoolean("in_charge", NextposCallers.mayTurnOn(ALLOWED, caller, ::certsOf))
             putBoolean("switched_off", NextposSwitch.isOff(applicationContext))
             // When the sessions now running began, as secret_made is written; empty when none.
             putString("session_since", native.optString("session_since", ""))

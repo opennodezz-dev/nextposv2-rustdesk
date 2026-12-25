@@ -68,10 +68,6 @@ object NextposCallers {
     }
 
     /**
-     * The app in charge, from the listed apps installed with the right certificate: NextPOS if
-     * it's there, otherwise the one screen app. None when two screen apps are there.
-     */
-    /**
      * May this opener turn support on? It must be listed with its own certificates, and be the
      * app in charge among the listed apps whose certificates check out on this device.
      */
@@ -81,8 +77,33 @@ object NextposCallers {
         return inCharge(verified) == opener
     }
 
+    /**
+     * The app in charge, from the listed apps installed with the right certificate: NextPOS if
+     * it's there, otherwise the one screen app. None when two screen apps are there.
+     */
     fun inCharge(verifiedInstalled: Set<String>): String? {
         if (NEXTPOS_PACKAGE in verifiedInstalled) return NEXTPOS_PACKAGE
         return verifiedInstalled.singleOrNull()
+    }
+
+    /** What the private service does with one call (NXTPOSV2RS-73). */
+    enum class Verdict { REFUSED, STATUS, IN_CHARGE_CALL, UNKNOWN_CALL }
+
+    /**
+     * The private service's whole decision for one call from `pkg` (null: the system named no
+     * single package). Unlisted apps are refused before any certificate is read. A listed app
+     * with its own certificates may ask for status; only the app in charge may set the IDs,
+     * read the helper key, or switch support on or off. Any other call is unknown.
+     */
+    fun decide(allowed: Map<String, Set<String>>, pkg: String?, call: Int, certsOf: (String) -> List<String>): Verdict {
+        if (pkg == null || pkg !in allowed) return Verdict.REFUSED
+        if (!isAllowed(allowed, pkg, certsOf(pkg))) return Verdict.REFUSED
+        return when (call) {
+            SupportControlService.MSG_STATUS -> Verdict.STATUS
+            SupportControlService.MSG_SET_IDS, SupportControlService.MSG_HELPER_KEY,
+            SupportControlService.MSG_SWITCH_ON, SupportControlService.MSG_SWITCH_OFF ->
+                if (mayTurnOn(allowed, pkg, certsOf)) Verdict.IN_CHARGE_CALL else Verdict.REFUSED
+            else -> Verdict.UNKNOWN_CALL
+        }
     }
 }
