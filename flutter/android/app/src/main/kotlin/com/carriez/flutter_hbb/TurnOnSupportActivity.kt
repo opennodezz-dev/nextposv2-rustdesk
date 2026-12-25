@@ -42,25 +42,21 @@ class TurnOnSupportActivity : Activity() {
         val opener = NextposCallers.packageOf(packageManager, uid) ?: callingPackage
         // Only the app in charge switches support on (contract section 8, v0.117).
         val allowed = NextposCallers.mayTurnOn(NextposCallers.builtIn, opener) { NextposCallers.certsOf(packageManager, it) }
-        if (intent?.action != ACTION_TURN_ON || !allowed) {
-            Log.w(TAG, "refused: opened by ${opener ?: "an unknown app"}")
-            setResult(RESULT_REFUSED)
-            finish()
-            return
-        }
-        if (NextposSwitch.isOff(this)) {
-            Log.w(TAG, "not turned on: the store has support switched off")
-            setResult(RESULT_SWITCHED_OFF)
+        // The whole choice is TurnOnSteps.first, under unit test (NXTPOSV2RS-75). The switch and
+        // screen sharing are read only for an allowed opener.
+        val step = TurnOnSteps.first(intent?.action == ACTION_TURN_ON && allowed,
+            { NextposSwitch.isOff(this) }, { MainService.isReady })
+        if (step != null) {
+            when (step) {
+                RESULT_REFUSED -> Log.w(TAG, "refused: opened by ${opener ?: "an unknown app"}")
+                RESULT_SWITCHED_OFF -> Log.w(TAG, "not turned on: the store has support switched off")
+                else -> Log.i(TAG, "turn on, asked by $opener: screen sharing is already on")
+            }
+            setResult(step)
             finish()
             return
         }
         Log.i(TAG, "turn on, asked by $opener")
-        if (MainService.isReady) {
-            // Screen sharing is already on: nothing to ask.
-            setResult(RESULT_OK)
-            finish()
-            return
-        }
         // Ask here rather than through PermissionRequestTransparentActivity, so the answer
         // comes back to us and on to NextPOS.
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -84,7 +80,7 @@ class TurnOnSupportActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQ_REQUEST_MEDIA_PROJECTION) return
         asking = false
-        if (resultCode == RESULT_OK && data != null) {
+        if (TurnOnSteps.answer(resultCode, data != null) == RESULT_OK) {
             Log.i(TAG, "staff allowed screen sharing")
             val start = Intent(this, MainService::class.java).apply {
                 action = ACT_INIT_MEDIA_PROJECTION_AND_SERVICE
@@ -92,10 +88,32 @@ class TurnOnSupportActivity : Activity() {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(start) else startService(start)
             setResult(RESULT_OK)
-        } else {
+        } else {   // TurnOnSteps.answer said RESULT_STAFF_SAID_NO
             Log.i(TAG, "staff said no to screen sharing")
             setResult(RESULT_STAFF_SAID_NO)
         }
         finish()
     }
+}
+
+/**
+ * The turn-on screen's choices, kept apart from Android so they can be unit tested
+ * (NXTPOSV2RS-75; contract section 8, v0.123: done, refused, switched off, staff said no).
+ */
+object TurnOnSteps {
+    /**
+     * The answer before Android's prompt, or null to show the prompt. A refused opener is
+     * answered before the switch or screen sharing is even looked at.
+     */
+    fun first(allowedOpener: Boolean, switchedOff: () -> Boolean, ready: () -> Boolean): Int? = when {
+        !allowedOpener -> TurnOnSupportActivity.RESULT_REFUSED
+        switchedOff() -> TurnOnSupportActivity.RESULT_SWITCHED_OFF
+        ready() -> Activity.RESULT_OK
+        else -> null
+    }
+
+    /** Android's prompt answered: done only when staff allowed it and Android gave the permission. */
+    fun answer(promptResult: Int, gotPermission: Boolean): Int =
+        if (promptResult == Activity.RESULT_OK && gotPermission) Activity.RESULT_OK
+        else TurnOnSupportActivity.RESULT_STAFF_SAID_NO
 }

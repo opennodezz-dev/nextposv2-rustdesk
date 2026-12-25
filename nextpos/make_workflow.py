@@ -89,7 +89,7 @@ ENCRYPT_ANDROID = """
           test -x ./gradlew || { echo "no gradlew after the Flutter build"; exit 1; }
           ./gradlew :app:testReleaseUnitTest --console=plain
           # Flutter puts the app's build folder at flutter/build/app. The results must exist and show no failures.
-          for name in NextposCallersTest HeartbeatFormatTest; do
+          for name in NextposCallersTest HeartbeatFormatTest TurnOnStepsTest; do
             res=$(ls ../build/app/test-results/testReleaseUnitTest/TEST-*$name.xml)
             grep -q 'tests="[1-9]' "$res" && grep -q 'failures="0"' "$res" && grep -q 'errors="0"' "$res" || { cat "$res"; exit 1; }
             echo "$name: $(grep -o -m1 'tests="[0-9]*"' "$res")"
