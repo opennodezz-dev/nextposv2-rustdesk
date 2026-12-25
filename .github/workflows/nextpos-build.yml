@@ -9,12 +9,23 @@ on:
         type: choice
         options: [production, staging]
         default: production
+  # Work branches build for the bench. master builds after every merge (NXTPOSV2RS-58): the full build
+  # is the safety net for pull requests that skipped it. Like a pull request's, a merge build gets no
+  # servers, signing or artifact password and uploads nothing; a release is a manual run.
   push:
-    branches: ["NXTPOSV2RS-*"]
+    branches: ["NXTPOSV2RS-*", master]
   # Pull requests to master (NXTPOSV2RS-66): the same build as a check. Every pull request, from a
   # fork or not, builds without our servers, signing or the artifact password, and uploads no build of ours.
+  # A change only to files the build never reads skips it (NXTPOSV2RS-58; nextpos/build-ignores.txt).
   pull_request:
     branches: [master]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'nextpos/check_brand.py'
+      - 'nextpos/brand-allowlist.txt'
+      - 'nextpos/tests/test_check_brand.py'
+      - 'nextpos/build-ignores.txt'
 
 permissions:
   contents: read
@@ -55,15 +66,15 @@ env:
   VERSION: "1.5.3"
   NDK_VERSION: "r28c"
   #signing keys env variable checks
-  ANDROID_SIGNING_KEY: "${{ github.event_name != 'pull_request' && secrets.ANDROID_SIGNING_KEY || '' }}"
-  MACOS_P12_BASE64: "${{ github.event_name != 'pull_request' && secrets.MACOS_P12_BASE64 || '' }}"
+  ANDROID_SIGNING_KEY: "${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref != 'refs/heads/master') && secrets.ANDROID_SIGNING_KEY || '' }}"
+  MACOS_P12_BASE64: "${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref != 'refs/heads/master') && secrets.MACOS_P12_BASE64 || '' }}"
   UPLOAD_ARTIFACT: "true"
   PUBLISH_UPDATE_METADATA: "false"
-  SIGN_BASE_URL: "${{ github.event_name != 'pull_request' && secrets.SIGN_BASE_URL || '' }}-2"
+  SIGN_BASE_URL: "${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref != 'refs/heads/master') && secrets.SIGN_BASE_URL || '' }}-2"
   # NextPOS: our servers, built in. Kept in the repo's secrets, not the source.
-  NEXTPOS_ID_SERVER: "${{ github.event_name != 'pull_request' && (inputs.servers == 'staging' && secrets.NEXTPOS_STAGING_ID_SERVER || secrets.NEXTPOS_ID_SERVER) || '' }}"
-  NEXTPOS_SERVER_KEY: "${{ github.event_name != 'pull_request' && (inputs.servers == 'staging' && secrets.NEXTPOS_STAGING_SERVER_KEY || secrets.NEXTPOS_SERVER_KEY) || '' }}"
-  NEXTPOS_RELAY_SERVER: "${{ github.event_name != 'pull_request' && (inputs.servers == 'staging' && secrets.NEXTPOS_STAGING_RELAY_SERVER || secrets.NEXTPOS_RELAY_SERVER) || '' }}"
+  NEXTPOS_ID_SERVER: "${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref != 'refs/heads/master') && (inputs.servers == 'staging' && secrets.NEXTPOS_STAGING_ID_SERVER || secrets.NEXTPOS_ID_SERVER) || '' }}"
+  NEXTPOS_SERVER_KEY: "${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref != 'refs/heads/master') && (inputs.servers == 'staging' && secrets.NEXTPOS_STAGING_SERVER_KEY || secrets.NEXTPOS_SERVER_KEY) || '' }}"
+  NEXTPOS_RELAY_SERVER: "${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref != 'refs/heads/master') && (inputs.servers == 'staging' && secrets.NEXTPOS_STAGING_RELAY_SERVER || secrets.NEXTPOS_RELAY_SERVER) || '' }}"
   NEXTPOS_SERVERS: "${{ inputs.servers || 'production' }}"
 
 jobs:
@@ -73,6 +84,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - run: python3 nextpos/make_workflow.py --check
+      - run: python3 nextpos/tests/test_make_workflow.py
 
   generate-bridge:
     uses: ./.github/workflows/bridge.yml
@@ -494,7 +506,7 @@ jobs:
   # The fallback for the flutter version, we use Sciter for 32bit Windows.
 
       - name: NextPOS - encrypt and upload the installer
-        if: github.event_name != 'pull_request'
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref != 'refs/heads/master')
         shell: bash
         env:
           NEXTPOS_ARTIFACT_PASSWORD: ${{ secrets.NEXTPOS_ARTIFACT_PASSWORD }}
@@ -508,7 +520,7 @@ jobs:
           cat nextpos-out/SHA256SUMS
 
       - name: NextPOS - upload
-        if: github.event_name != 'pull_request'
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref != 'refs/heads/master')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: nextpos-windows-${{ matrix.job.arch }}${{ env.NEXTPOS_SERVERS == 'staging' && '-staging-test-only' || '' }}
@@ -830,7 +842,7 @@ jobs:
           echo "PASS: backup and device transfer are off"
 
       - name: NextPOS - encrypt the app
-        if: github.event_name != 'pull_request'
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref != 'refs/heads/master')
         shell: bash
         env:
           NEXTPOS_ARTIFACT_PASSWORD: ${{ secrets.NEXTPOS_ARTIFACT_PASSWORD }}
@@ -843,7 +855,7 @@ jobs:
           cat nextpos-out/SHA256SUMS
 
       - name: NextPOS - upload
-        if: github.event_name != 'pull_request'
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref != 'refs/heads/master')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: nextpos-android-${{ matrix.job.arch }}${{ env.NEXTPOS_SERVERS == 'staging' && '-staging-test-only' || '' }}

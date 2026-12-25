@@ -1,0 +1,9 @@
+# NextPOS: files a pull request may change without running the 60- to 80-minute build (NXTPOSV2RS-58).
+# Only files the build never reads. make_workflow.py refuses anything the build uses, and master still
+# builds after every merge, so a wrong entry is caught there.
+docs/**
+**/*.md
+nextpos/check_brand.py
+nextpos/brand-allowlist.txt
+nextpos/tests/test_check_brand.py
+nextpos/build-ignores.txt

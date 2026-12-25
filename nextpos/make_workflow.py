@@ -31,12 +31,18 @@ on:
         type: choice
         options: [production, staging]
         default: production
+  # Work branches build for the bench. master builds after every merge (NXTPOSV2RS-58): the full build
+  # is the safety net for pull requests that skipped it. Like a pull request's, a merge build gets no
+  # servers, signing or artifact password and uploads nothing; a release is a manual run.
   push:
-    branches: ["NXTPOSV2RS-*"]
+    branches: ["NXTPOSV2RS-*", master]
   # Pull requests to master (NXTPOSV2RS-66): the same build as a check. Every pull request, from a
   # fork or not, builds without our servers, signing or the artifact password, and uploads no build of ours.
+  # A change only to files the build never reads skips it (NXTPOSV2RS-58; nextpos/build-ignores.txt).
   pull_request:
     branches: [master]
+    paths-ignore:
+@@IGNORES@@
 
 permissions:
   contents: read
@@ -141,6 +147,7 @@ CHECK_JOB = """  nextpos-workflow-is-generated:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - run: python3 nextpos/make_workflow.py --check
+      - run: python3 nextpos/tests/test_make_workflow.py
 
 """
 
@@ -214,6 +221,28 @@ def trim_windows_drivers(text):
     return text
 
 
+IGNORES = ROOT / "nextpos" / "build-ignores.txt"
+TRUSTED = "(github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref != 'refs/heads/master')"
+
+
+def build_ignores(path=None):
+    """The files a pull request may change without the build, one glob a line (NXTPOSV2RS-58). Only what the
+    build never reads: the build's own scripts, its tests, the app, the kit and the workflows always build."""
+    out = []
+    for line in (path or IGNORES).read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("!") or "'" in line:
+            sys.exit(f"build-ignores.txt: {line!r} is not a plain glob")
+        for never in ("src/", "flutter/", "libs/", "res/", ".github/", "Cargo", "build.py", "nextpos/make_workflow.py",
+                      "nextpos/unsigned_apk.py", "nextpos/android-callers", "nextpos/tests/test_unsigned_apk.py"):
+            if line.startswith(never) or line in ("**", "*", "**/*"):
+                sys.exit(f"build-ignores.txt: {line!r} would skip the build for a change it reads")
+        out.append(line)
+    return out
+
+
 def main():
     src = SRC.read_text(encoding="utf-8")
     lines = src.splitlines(keepends=True)
@@ -274,7 +303,11 @@ def main():
     for marker in DROP_ENTRIES:
         if marker in body:
             sys.exit(f"matrix entry not removed: {marker}")
-    out = HEADER + env + "jobs:\n" + CHECK_JOB + body.rstrip("\n") + "\n"
+    header = HEADER.replace("@@IGNORES@@\n", "".join(f"      - '{g}'\n" for g in build_ignores()))
+    out = header + env + "jobs:\n" + CHECK_JOB + body.rstrip("\n") + "\n"
+    # Trusted runs (servers, signing, the artifact password, uploads) are work-branch pushes and manual runs.
+    # A pull request isn't, and neither is master's build after a merge (NXTPOSV2RS-58).
+    out = out.replace("github.event_name != 'pull_request'", TRUSTED)
     if "--check" in sys.argv[1:]:
         current = OUT.read_text(encoding="utf-8").replace("\r\n", "\n") if OUT.exists() else ""
         if current != out:
