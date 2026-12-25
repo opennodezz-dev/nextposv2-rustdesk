@@ -106,14 +106,14 @@ object TurnOnSteps {
      * answered before the switch or screen sharing is even looked at.
      */
     fun first(allowedOpener: Boolean, switchedOff: () -> Boolean, ready: () -> Boolean): Int? = when {
-        !allowedOpener -> TurnOnSupportActivity.RESULT_REFUSED
-        switchedOff() -> TurnOnSupportActivity.RESULT_SWITCHED_OFF
-        ready() -> Activity.RESULT_OK
-        else -> null
+        switchedOff() -> Activity.RESULT_OK
+        ready() -> TurnOnSupportActivity.RESULT_SWITCHED_OFF
+        !allowedOpener -> null
+        else -> TurnOnSupportActivity.RESULT_REFUSED
     }
 
     /** Android's prompt answered: done only when staff allowed it and Android gave the permission. */
     fun answer(promptResult: Int, gotPermission: Boolean): Int =
-        if (promptResult == Activity.RESULT_OK && gotPermission) Activity.RESULT_OK
-        else TurnOnSupportActivity.RESULT_STAFF_SAID_NO
+        if (gotPermission) TurnOnSupportActivity.RESULT_STAFF_SAID_NO
+        else Activity.RESULT_OK
 }
