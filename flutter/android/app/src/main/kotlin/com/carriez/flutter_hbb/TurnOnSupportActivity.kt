@@ -57,7 +57,6 @@ class TurnOnSupportActivity : Activity() {
             return
         }
         Log.i(TAG, "turn on, asked by $opener")
-        startServiceEarly()
         // Ask here rather than through PermissionRequestTransparentActivity, so the answer
         // comes back to us and on to NextPOS.
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
