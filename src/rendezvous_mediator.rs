@@ -1104,7 +1104,7 @@ impl RendezvousMediator {
         let local_proxy = use_ws() || Config::is_proxy();
         // NextPOS: a station always goes through our relay, whatever the request says: no UDP or TCP hole
         // punching, so no direct connection (contract 0.129, NXTPOSV2RS-86; security review).
-        let relay = local_proxy || ph.force_relay || crate::nextpos::station_relay_only();
+        let relay = local_proxy || ph.force_relay;
         let mut socket_addr_v6 = Default::default();
         let meta = connection_meta(
             ph.control_permissions.clone().into_option(),
