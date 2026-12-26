@@ -1857,6 +1857,13 @@ impl Connection {
         if self.authorized {
             return true;
         }
+        // NextPOS: nobody signs in while the store has support switched off, even with a
+        // connection opened before it was (NXTPOSV2-358).
+        #[cfg(target_os = "android")]
+        if crate::nextpos::is_station() && crate::nextpos::switch::is_off() {
+            self.send_login_error("Remote support is switched off at this station").await;
+            return false;
+        }
         if self.require_2fa.is_some() && !self.is_recent_session(true) && !self.from_switch {
             self.require_2fa.as_ref().map(|totp| {
                 let bot = crate::auth_2fa::TelegramBot::get();
@@ -6886,6 +6893,11 @@ pub fn get_control_permission_state(
     }
 }
 
+/// How many sessions are signed in right now (NextPOS: a new access secret waits for none).
+pub fn authed_session_count() -> usize {
+    AUTHED_CONNS.lock().unwrap().len()
+}
+
 pub struct AuthedConn {
     pub conn_id: i32,
     pub conn_type: AuthConnType,
@@ -6951,6 +6963,9 @@ mod raii {
                 sender,
                 printer,
             });
+            // NextPOS: since when sessions have been running (NXTPOSV2-358).
+            #[cfg(target_os = "android")]
+            crate::nextpos::session_since::update(AUTHED_CONNS.lock().unwrap().len());
             Self::check_wake_lock();
             use std::sync::Once;
             static _ONCE: Once = Once::new();
@@ -7089,6 +7104,15 @@ mod raii {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             clear_relative_mouse_active(self.0);
             AUTHED_CONNS.lock().unwrap().retain(|c| c.conn_id != self.0);
+            #[cfg(target_os = "android")]
+            crate::nextpos::session_since::update(AUTHED_CONNS.lock().unwrap().len());
+            // NextPOS: when a session ends, the Android support app makes a new access secret
+            // at once, so the one used can't be used again; other sessions keep going
+            // (NXTPOSV2-358).
+            #[cfg(target_os = "android")]
+            if crate::nextpos::is_station() {
+                std::thread::spawn(crate::nextpos::own_secret::on_session_ended);
+            }
             let remote_count = AUTHED_CONNS
                 .lock()
                 .unwrap()

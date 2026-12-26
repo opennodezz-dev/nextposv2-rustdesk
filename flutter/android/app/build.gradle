@@ -86,6 +86,7 @@ android {
     compileSdkVersion 36
     sourceSets {
         main.java.srcDirs += 'src/main/kotlin'
+        test.java.srcDirs += 'src/test/kotlin'
 
         main.proto.srcDirs += '../../../libs/base/protos'
         main.proto.includes += "message.proto"
@@ -100,10 +101,38 @@ android {
     defaultConfig {
         // NextPOS: permanent package name (owner, 2026-12-21, NXTPOSV2RS-57). Never stock RustDesk's, so it never updates or clashes with a stock install.
         applicationId "ca.nextpos.support"
-        minSdkVersion 22
+        minSdkVersion 24  // NextPOS: Android 7, as NextPOS itself; a v2/v3 signature alone is valid from 7 on (NXTPOSV2RS-14)
         targetSdkVersion 36
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName
+        // NextPOS: the apps allowed to call the private service, from nextpos/android-callers.txt (NXTPOSV2-358).
+        def callerLines = rootProject.file('../../nextpos/android-callers.txt').readLines()
+        // Bench builds only (servers = staging): extra test callers, never in production.
+        if (System.getenv('NEXTPOS_SERVERS') == 'staging') {
+            callerLines += rootProject.file('../../nextpos/android-callers-bench.txt').readLines()
+            // A bench build installs beside the real app (ca.nextpos.support.bench), never over it.
+            applicationIdSuffix ".bench"
+        }
+        def callers = callerLines.collect { it.replaceAll(/#.*/, '').trim() }.findAll { it }.join(';')
+        buildConfigField "String", "NEXTPOS_CALLERS", "\"${callers}\""
+        // NextPOS: where the heartbeat goes (the same portal as the Windows kit's production.json).
+        // Bench builds read android-portal-bench.txt instead, so a test build never reaches the
+        // real portal; with no address there, a bench build sends no heartbeat at all.
+        def bench = System.getenv('NEXTPOS_SERVERS') == 'staging'
+        def portalFile = bench ? 'android-portal-bench.txt' : 'android-portal.txt'
+        def portal = rootProject.file("../../nextpos/${portalFile}").readLines()
+            .collect { it.replaceAll(/#.*/, '').trim() }.find { it } ?: ''
+        if (!(portal ==~ /https:\/\/[a-z0-9.:-]+/) && !(bench && portal == '')) throw new GradleException("nextpos/${portalFile}: no https address")
+        if (bench && portal != '') {
+            def real = rootProject.file('../../nextpos/android-portal.txt').readLines()
+                .collect { it.replaceAll(/#.*/, '').trim() }.find { it }
+            if (portal == real) throw new GradleException("nextpos/android-portal-bench.txt: never the real portal")
+        }
+        buildConfigField "String", "NEXTPOS_PORTAL", "\"${portal}\""
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     signingConfigs {
@@ -137,4 +166,5 @@ dependencies {
     implementation("org.jetbrains.kotlin:kotlin-stdlib") { version { strictly("1.9.10") } }
     implementation 'com.caverock:androidsvg-aar:1.4'
     implementation "rustls:rustls-platform-verifier:0.1.1"
+    testImplementation 'junit:junit:4.13.2'
 }

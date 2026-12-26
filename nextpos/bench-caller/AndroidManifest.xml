@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NextPOS bench only: a stand-in for NextPOS's "Turn on remote support" button (NXTPOSV2-358).
+     Never shipped. Signed with a throwaway bench key whose fingerprint is in android-callers-bench.txt. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ca.nextpos.benchcaller">
+    <queries>
+        <package android:name="ca.nextpos.support" />
+        <package android:name="ca.nextpos.support.bench" />
+    </queries>
+    <application android:label="NextPOS bench caller">
+        <activity android:name=".Main" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

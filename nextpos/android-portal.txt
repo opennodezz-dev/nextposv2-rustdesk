@@ -1,0 +1,3 @@
+# NextPOS: the portal the Android support app sends its heartbeat to (contract section 8).
+# The same as the Windows kit's station/windows/production.json in the client repo.
+https://portal.nextpos.ca

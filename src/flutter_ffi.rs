@@ -2209,9 +2209,8 @@ pub fn main_stop_service() {
 pub fn main_start_service() {
     #[cfg(target_os = "android")]
     {
-        config::Config::set_option("stop-service".into(), "".into());
-        crate::rendezvous_mediator::reset_needs_deploy_notification();
-        crate::rendezvous_mediator::RendezvousMediator::restart();
+        let _switch = crate::nextpos::switch::LOCK.lock().unwrap();
+        crate::nextpos::switch::start_service_locked();
     }
 }
 
@@ -3102,13 +3101,29 @@ pub mod server_side {
                 crate::read_custom_client(&custom_client_config);
             }
         }
+        // NextPOS: a new access secret on every start, so a restart always makes one
+        // (NXTPOSV2-358). Nothing is connected yet.
+        crate::nextpos::apply_build_settings();
+        if crate::nextpos::is_station() {
+            crate::nextpos::own_secret::ensure(false);
+            crate::nextpos::own_secret::start_checks(crate::server::authed_session_count);
+        }
         std::thread::spawn(move || start_server(true));
     }
 
     #[no_mangle]
     pub unsafe extern "system" fn Java_ffi_FFI_startService(_env: JNIEnv, _class: JClass) {
         log::debug!("startService from jvm");
+        let _switch = crate::nextpos::switch::LOCK.lock().unwrap();
+        if crate::nextpos::is_station() && crate::nextpos::switch::is_off() {
+            log::warn!("NextPOS: support is switched off by the store; not starting");
+            return;
+        }
         config::Config::set_option("stop-service".into(), "".into());
+        // NextPOS: support switched on: a new access secret (NXTPOSV2-358).
+        if crate::nextpos::is_station() {
+            crate::nextpos::own_secret::on_switched_on(crate::server::authed_session_count() > 0);
+        }
         crate::rendezvous_mediator::reset_needs_deploy_notification();
         crate::rendezvous_mediator::RendezvousMediator::restart();
     }
@@ -3177,6 +3192,74 @@ pub mod server_side {
             "".into()
         };
         return env.new_string(res).unwrap_or_default().into_raw();
+    }
+
+    /// NextPOS: the fields of the support app's own heartbeat (NXTPOSV2-358): the RustDesk ID, the
+    /// secret and when it was made. Called only by our heartbeat in this process; never logged.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_nextposHeartbeatFields(env: JNIEnv, _class: JClass) -> jstring {
+        let mut env = env;
+        let not_ready = r#"{"ready":false}"#.to_owned();
+        let res = if config::APP_DIR.read().unwrap().is_empty() {
+            not_ready
+        } else {
+            match crate::nextpos::own_secret::current() {
+                Some((secret, made)) => serde_json::json!({
+                    "ready": true,
+                    "id": config::Config::get_id(),
+                    "secret": secret,
+                    "secret_made": crate::nextpos::own_secret::format_made(made),
+                })
+                .to_string(),
+                None => not_ready,
+            }
+        };
+        return env.new_string(res).unwrap_or_default().into_raw();
+    }
+
+    /// NextPOS: status for the private service (NXTPOSV2-358). Never the secret itself.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_nextposStatus(env: JNIEnv, _class: JClass) -> jstring {
+        let mut env = env;
+        // Before startServer has set the app's folder, reading the config would load an empty one
+        // that could later be saved over the real ID and keys. Say "not started" instead.
+        if config::APP_DIR.read().unwrap().is_empty() {
+            return env.new_string(r#"{"started":false}"#).unwrap_or_default().into_raw();
+        }
+        let res = serde_json::json!({
+            "started": true,
+            "rustdesk_id": config::Config::get_id(),
+            "sessions": crate::server::authed_session_count(),
+            "secret_set": crate::nextpos::own_secret::made().is_some(),
+            "switched_off": crate::nextpos::switch::is_off(),
+            "session_since": crate::nextpos::session_since::get()
+                .map(crate::nextpos::own_secret::format_made)
+                .unwrap_or_default(),
+        })
+        .to_string();
+        return env.new_string(res).unwrap_or_default().into_raw();
+    }
+
+    /// NextPOS: the store's switch, from the app in charge. Off ends every session and stops new
+    /// ones; on clears the flag and starts as RustDesk's own start does (a new secret). Returns
+    /// false before startServer has set the app's folder: the service applies it when it starts.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_nextposSwitch(
+        _env: JNIEnv,
+        _class: JClass,
+        on: jboolean,
+    ) -> jboolean {
+        if config::APP_DIR.read().unwrap().is_empty() {
+            return jboolean::from(false);
+        }
+        let _switch = crate::nextpos::switch::LOCK.lock().unwrap();
+        if on != 0 {
+            crate::nextpos::switch::set_off_locked(false);
+            crate::nextpos::switch::start_service_locked();
+        } else {
+            crate::nextpos::switch::set_off_locked(true);
+        }
+        jboolean::from(true)
     }
 
     #[no_mangle]

@@ -190,6 +190,21 @@ class MainService : Service() {
     private val wakeLock: PowerManager.WakeLock by lazy { powerManager.newWakeLock(PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "rustdesk:wakelock")}
 
     companion object {
+        /** NextPOS: the running service, so switching support off can stop screen sharing. */
+        @Volatile
+        var running: MainService? = null
+
+        /**
+         * NextPOS (NXTPOSV2RS-87): set by the turn-on screen when it starts this service before Android's prompt. The
+         * service then only comes to the foreground; the support server waits for staff's Allow, so a Cancel puts
+         * things back as they were (the lead, 2026-12-26).
+         */
+        @Volatile
+        var waitForAllow = false
+
+        /** In the foreground now, not merely running: a bound service can outlive switching support off. */
+        val inForeground: Boolean
+            get() = running?.foreground == true
         private var _isReady = false // media permission ready status
         private var _isStart = false // screen capture start status
         private var _isAudioStart = false // audio capture start status
@@ -248,17 +263,46 @@ class MainService : Service() {
         updateScreenInfo(resources.configuration.orientation)
         initNotification()
 
-        // keep the config dir same with flutter
-        val prefs = applicationContext.getSharedPreferences(KEY_SHARED_PREFERENCES, FlutterActivity.MODE_PRIVATE)
-        val configPath = prefs.getString(KEY_APP_DIR_CONFIG_PATH, "") ?: ""
-        val homePath = applicationContext.getExternalFilesDir(null)?.absolutePath
-            ?: applicationContext.filesDir.absolutePath
-        FFI.startServer(configPath, homePath, "")
+        running = this
+        // NextPOS: while the store has support switched off, the support server doesn't start at
+        // all; switching on starts it (NXTPOSV2-358).
+        if (!NextposSwitch.isOff(this) && !waitForAllow) startSupportServer()
 
         createForegroundNotification()
     }
 
+    private var serverStarted = false
+
+    /** NextPOS (NXTPOSV2RS-87): set by startForeground, cleared by destroy(). */
+    @Volatile
+    var foreground = false
+        private set
+
+    /** Starts the support server once per process: RustDesk's own start, then NextPOS's parts. */
+    fun startSupportServer() {
+        // NextPOS (NXTPOSV2RS-87): any real start of support ends the turn-on screen's wait, so its Cancel never
+        // stops a service someone else is now using.
+        waitForAllow = false
+        if (serverStarted) return
+        serverStarted = true
+        // keep the config dir same with flutter
+        val prefs = applicationContext.getSharedPreferences(KEY_SHARED_PREFERENCES, FlutterActivity.MODE_PRIVATE)
+        // NextPOS: the folder even when RustDesk's own screen has never been opened (NXTPOSV2RS-82).
+        val saved = prefs.getString(KEY_APP_DIR_CONFIG_PATH, "")
+        val configPath = NextposAppDir.resolve(saved) { io.flutter.util.PathUtils.getDataDirectory(applicationContext) }
+        if (configPath != saved) prefs.edit().putString(KEY_APP_DIR_CONFIG_PATH, configPath).apply()
+        val homePath = applicationContext.getExternalFilesDir(null)?.absolutePath
+            ?: applicationContext.filesDir.absolutePath
+        FFI.startServer(configPath, homePath, "")
+        // NextPOS: the store's switch, as stored, in case it changed while the server wasn't running.
+        NextposSwitch.applyAtStart(this)
+        // NextPOS: the support app's own heartbeat to the portal (NXTPOSV2-358).
+        NextposHeartbeat.start(this)
+    }
+
     override fun onDestroy() {
+        if (running === this) running = null
+        NextposHeartbeat.stop()
         checkMediaPermission()
         stopService(Intent(this, FloatingWindowService::class.java))
         super.onDestroy()
@@ -347,6 +391,17 @@ class MainService : Service() {
         Log.d("whichService", "this service: ${Thread.currentThread()}")
         super.onStartCommand(intent, flags, startId)
         if (intent?.action == ACT_INIT_MEDIA_PROJECTION_AND_SERVICE) {
+            // NextPOS: switched off by the store: no screen sharing, and nothing asks (NXTPOSV2-358).
+            if (NextposSwitch.isOff(this)) {
+                Log.w(logTag, "NextPOS: support is switched off by the store; not starting")
+                waitForAllow = false
+                // Started as a foreground service just before the switch went off: Android still needs
+                // startForeground within seconds, then the service goes again (re-review).
+                if (!foreground) { createForegroundNotification(); destroy() }
+                return START_NOT_STICKY
+            }
+            waitForAllow = false
+            startSupportServer()
             if (intent.getBooleanExtra(EXT_INIT_FROM_BOOT, false)) {
                 FFI.startService()
             }
@@ -361,6 +416,10 @@ class MainService : Service() {
                 requestMediaProjection()
             }
         }
+        // NextPOS (NXTPOSV2RS-87): the turn-on screen's early start, also of a service that's running but was taken out
+        // of the foreground: come (back) to the foreground, as Android requires within seconds of that start.
+        // Not tied to waitForAllow: a switch-on can clear it first, and Android still needs startForeground (re-review).
+        if (intent?.action == null && !foreground) createForegroundNotification()
         return START_NOT_STICKY // don't use sticky (auto restart), the new service (from auto restart) will lose control
     }
 
@@ -686,6 +745,7 @@ class MainService : Service() {
         microphoneForegroundService = false
         checkMediaPermission()
         stopForeground(true)
+        foreground = false
         stopService(Intent(this, FloatingWindowService::class.java))
         stopSelf()
     }
@@ -865,6 +925,7 @@ class MainService : Service() {
         } else {
             startForeground(DEFAULT_NOTIFY_ID, notification)
         }
+        foreground = true
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)

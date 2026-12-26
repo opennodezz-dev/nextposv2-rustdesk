@@ -19,6 +19,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: The check's own tests (NXTPOSV2RS-74)
+        run: python3 nextpos/tests/test_check_brand.py
       - name: Check nothing adds the former company name
         env:
           BASE: origin/${{ github.base_ref }}

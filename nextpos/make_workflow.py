@@ -78,15 +78,37 @@ UNZIP_WINDOWS = """      - name: NextPOS - unzip for the Flutter install
 """
 
 ENCRYPT_ANDROID = """
+      - name: NextPOS - unit tests for the Android support app
+        shell: bash
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        run: |
+          # Who may call the private service, and which app is in charge (NXTPOSV2-358).
+          export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
+          cd flutter/android
+          test -x ./gradlew || { echo "no gradlew after the Flutter build"; exit 1; }
+          ./gradlew :app:testReleaseUnitTest --console=plain
+          # Flutter puts the app's build folder at flutter/build/app. The results must exist and show no failures.
+          for name in NextposCallersTest HeartbeatFormatTest TurnOnStepsTest NextposAppDirTest; do
+            res=$(ls ../build/app/test-results/testReleaseUnitTest/TEST-*$name.xml)
+            grep -q 'tests="[1-9]' "$res" && grep -q 'failures="0"' "$res" && grep -q 'errors="0"' "$res" || { cat "$res"; exit 1; }
+            echo "$name: $(grep -o -m1 'tests="[0-9]*"' "$res")"
+          done
+          echo "PASS: Android support app unit tests"
+
       - name: NextPOS - check the package name
         shell: bash
         run: |
           # The app must carry our permanent package name, never stock RustDesk's (NXTPOSV2RS-57).
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          # Bench builds (servers = staging) are ca.nextpos.support.bench, so they never install over a store's app.
+          want=ca.nextpos.support
+          [ "$NEXTPOS_SERVERS" = staging ] && want=ca.nextpos.support.bench
           for apk in signed-apk/*.apk; do
-            "$AAPT" dump badging "$apk" | grep -q "^package: name='ca.nextpos.support'" || { echo "$apk is not ca.nextpos.support"; exit 1; }
+            b=$("$AAPT" dump badging "$apk")
+            grep -q "^package: name='$want'" <<< "$b" || { echo "$apk is not $want"; exit 1; }
           done
-          echo "PASS: package name is ca.nextpos.support"
+          echo "PASS: package name is $want"
 
       - name: NextPOS - check backup is off
         shell: bash
@@ -121,6 +143,25 @@ ENCRYPT_ANDROID = """
           test -n "$NEXTPOS_ARTIFACT_PASSWORD" || { echo "NEXTPOS_ARTIFACT_PASSWORD is not set"; exit 1; }
           mkdir -p nextpos-out
           cp signed-apk/*.apk nextpos-out/
+          # The production app also goes out unsigned, for the owner to sign with NextPOS's release key (NXTPOSV2RS-14).
+          if [ "$NEXTPOS_SERVERS" != staging ]; then
+            python3 nextpos/tests/test_unsigned_apk.py   # the script's own tests first (NXTPOSV2RS-74)
+            export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
+            BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+            for apk in signed-apk/*.apk; do
+              u="nextpos-out/$(basename "$apk" .apk)-unsigned.apk"
+              python3 nextpos/unsigned_apk.py "$apk" unaligned.apk
+              "$BT/zipalign" -P 16 -f 4 unaligned.apk "$u" && rm unaligned.apk
+              "$BT/zipalign" -c -P 16 4 "$u"
+              ! "$BT/apksigner" verify "$u" >/dev/null 2>&1 || { echo "$u still verifies as signed"; exit 1; }
+              # Signed v2 and v3 only, as the owner's command does, it must pass Android's plain check (the owner's PASS).
+              keytool -genkeypair -keystore throwaway.jks -storepass throwaway -keypass throwaway -alias t -keyalg RSA -keysize 2048 -validity 1 -dname CN=throwaway >/dev/null 2>&1
+              "$BT/apksigner" sign --ks throwaway.jks --ks-pass pass:throwaway --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --out trial.apk "$u"
+              "$BT/apksigner" verify --verbose trial.apk | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+              rm -f trial.apk trial.apk.idsig throwaway.jks
+              echo "PASS: $u is unsigned, aligned, and signs with v2 and v3 alone"
+            done
+          fi
           (cd nextpos-out && sha256sum * > SHA256SUMS && tar -cf ../nextpos-android.tar *)
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in nextpos-android.tar -out nextpos-android.tar.enc -pass env:NEXTPOS_ARTIFACT_PASSWORD
           cat nextpos-out/SHA256SUMS

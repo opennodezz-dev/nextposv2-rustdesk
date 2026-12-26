@@ -291,6 +291,12 @@ class MainActivity : FlutterActivity() {
             // make sure result will be invoked, otherwise flutter will await forever
             when (call.method) {
                 "init_service" -> {
+                    // NextPOS: switched off by the store: the app's own Start doesn't ask to share
+                    // the screen; only the app in charge switches support on (NXTPOSV2-358).
+                    if (NextposSwitch.isOff(activity)) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
                     Intent(activity, MainService::class.java).also {
                         bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)
                     }

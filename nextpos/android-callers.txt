@@ -1,0 +1,8 @@
+# NextPOS: the apps allowed to call the Android support app's private service (NXTPOSV2-358).
+# One line each: <package name>=<SHA-256 of its release signing certificate, 64 hex digits>.
+# NextPOS (ca.nextpos.pos) is in charge when it's installed; otherwise the one screen app here.
+# Anything not listed, or signed with another certificate, is refused on every call.
+# NextPOS's line: its Android release certificate (android-1), as pinned in POS's ReleaseSigner.kt and confirmed by the
+# owner on 2026-12-21. The support app is signed with the same key (owner, 2026-12-25); the list pairs the certificate
+# with the package name, so that alone lets no other app in. Each screen app's line comes from its own session.
+ca.nextpos.pos=4b26541936a951d28e8e277491a7617cb49b15f64d6a7493b8e6ae949446299a

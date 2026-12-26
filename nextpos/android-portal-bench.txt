@@ -1,0 +1,2 @@
+# NextPOS: the portal that bench builds (servers = staging) send the heartbeat to: the test portal.
+# Empty: bench builds send no heartbeat. Never the real portal.

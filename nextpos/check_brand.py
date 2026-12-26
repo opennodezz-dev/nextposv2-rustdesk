@@ -9,9 +9,13 @@ in nextpos/brand-allowlist.txt, which only the owner changes (guard area "loop")
   python tools/check_brand.py --count                 how many lines in the repo still hold it,
                                                       by top folder, outside the allowlist
 
+The old till our customers move from isn't named either (NXTPOSV2-512, owner 2026-12-23): the feature is "Import",
+the source "the old POS". No allowlist covers it.
+
 CI passes the pull request's title and description in PR_TITLE and PR_BODY.
 """
 import argparse
+import fnmatch
 import os
 import re
 import subprocess
@@ -21,31 +25,60 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALLOWLIST = os.path.join(ROOT, "nextpos", "brand-allowlist.txt")
 # Any spelling: with or without a space, dash, underscore or dot between the two words, any case.
 NAME = re.compile(r"(?<![a-z])open[\s_.\-]*nodes?(?![a-z])", re.IGNORECASE)
+# The old till's name (NXTPOSV2-512), in any case, as a word or inside a name in code: _x, xImport, fromX. Not
+# RustDesk's names for a menu's position. Written with a bracket, so this file doesn't hold the name itself.
+OLD_POS = re.compile(r"(?<![A-Za-z])(?i:[u]pos)|(?<![A-Z])[U]POS|[U]pos")
 # Files that must hold the spellings to do their job.
-EXEMPT = {"nextpos/brand-allowlist.txt", "nextpos/check_brand.py"}
+EXEMPT = {"nextpos/brand-allowlist.txt", "nextpos/check_brand.py", "nextpos/tests/test_check_brand.py"}
 
 
 def allowed_texts(path=ALLOWLIST):
-    """Each allowlist line is '<exact text> | <reason>'; a hit inside that text is allowed."""
+    """Each allowlist line is '<exact text> | <reason>', or '<exact text> | <reason> | only in:
+    <folder/*>, !<folder/*>, ...' (owner, 2026-12-22): a hit inside that text is allowed, and with
+    'only in', only in files matching one of the folders and none of the '!' ones. Never in a commit
+    message or a pull request, which aren't files. Each entry is (text, None) or (text, [globs])."""
     texts = []
     with open(path, encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            text, sep, reason = line.partition(" | ")
-            if not sep or not reason.strip():
+            parts = [p.strip() for p in line.split(" | ")]
+            if len(parts) < 2 or not parts[1]:
                 raise SystemExit(f"FAIL: allowlist line without a reason: {line}")
-            texts.append(text.strip())
+            where = None
+            if len(parts) > 2:
+                if not parts[2].lower().startswith("only in:"):
+                    raise SystemExit(f"FAIL: allowlist line's third part must start 'only in:': {line}")
+                where = [g.strip() for g in parts[2][len("only in:"):].split(",") if g.strip()]
+                if not any(not g.startswith("!") for g in where):
+                    raise SystemExit(f"FAIL: allowlist line's 'only in' names no folder: {line}")
+            texts.append((parts[0], where))
     return texts
 
 
-def hits(line, allowed):
-    """The spellings in a line that no allowlist text covers."""
-    found = []
+def applies(where, path):
+    """Whether an entry's 'only in' lets it count in this file."""
+    if where is None:
+        return True
+    if path is None:
+        return False
+    path = path.replace("\\", "/")
+    if any(fnmatch.fnmatchcase(path, g[1:]) for g in where if g.startswith("!")):
+        return False
+    return any(fnmatch.fnmatchcase(path, g) for g in where if not g.startswith("!"))
+
+
+def hits(line, allowed, path=None):
+    """The spellings in a line that no allowlist text covers. `path`: the file the line is in, or
+    None for a commit message or pull request."""
+    found = [m.group(0) for m in OLD_POS.finditer(line)]
+    entries = [(a, None) if isinstance(a, str) else a for a in allowed]
     for m in NAME.finditer(line):
         covered = False
-        for text in allowed:
+        for text, where in entries:
+            if not applies(where, path):
+                continue
             start = line.find(text)
             while start != -1:
                 if start <= m.start() and m.end() <= start + len(text):
@@ -84,7 +117,7 @@ def check(base, pr_title="", pr_body=""):
     for path, line in added_lines(base):
         if path in EXEMPT:
             continue
-        for h in hits(line, allowed):
+        for h in hits(line, allowed, path):
             problems.append(f"{path}: adds \"{h}\": {line.strip()[:120]}")
     for sha_line in git("log", "--format=%H %s%n%b%x00", f"{base}..HEAD").split("\x00"):
         for line in sha_line.splitlines():
@@ -104,12 +137,12 @@ def count():
         if path in EXEMPT:
             continue
         full = os.path.join(ROOT, path)
-        n = len(hits(path, allowed))
+        n = len(hits(path, allowed, path))
         try:
             with open(full, encoding="utf-8") as f:
                 for line in f:
-                    n += len(hits(line, allowed))
-        except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError, PermissionError):
+                    n += len(hits(line, allowed, path))
+        except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError, PermissionError):  # a submodule is a folder
             pass
         if n:
             top = path.split("/", 1)[0] if "/" in path else "(top)"
@@ -125,20 +158,21 @@ def main(argv=None):
     if args.count or not args.base:
         folders = count()
         total = sum(folders.values())
-        print(f"Former company name, outside the allowlist: {total}")
+        print(f"The former company name outside the allowlist, and the old till's name: {total}")
         for top, n in sorted(folders.items(), key=lambda kv: -kv[1]):
             print(f"  {top}: {n}")
         if not args.base:
             return 0
     problems = check(args.base, os.environ.get("PR_TITLE", ""), os.environ.get("PR_BODY", ""))
     if problems:
-        print("FAIL: this change adds the former company name. Say \"NextPOS\" for the product and "
+        print("FAIL: this change adds a name that must not come back. The old till our customers move from: say \"the old "
+              "POS\", and \"Import\" for the feature (NXTPOSV2-512; no exceptions). The former company name: say \"NextPOS\" for the product and "
               "\"NextPOS Admin Team\" for our people (NXTPOSV2-350). Only the owner adds to "
               "nextpos/brand-allowlist.txt.")
         for p in problems:
             print("  " + p)
         return 1
-    print("PASS: nothing added holds the former company name.")
+    print("PASS: nothing added holds the former company name or the old till's.")
     return 0
 
 

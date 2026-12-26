@@ -26,6 +26,14 @@
         </intent>
     </queries>
 
+    <!-- NextPOS: to see which NextPOS app is installed, for the app in charge (NXTPOSV2-358). -->
+    <queries>
+        <package android:name="ca.nextpos.pos" />
+        <package android:name="ca.nextpos.kds" />
+        <package android:name="ca.nextpos.kiosk" />
+        <package android:name="ca.nextpos.orderdisplay" />
+    </queries>
+
     <application
         android:name=".MainApplication"
         android:allowBackup="false"
@@ -43,8 +51,6 @@
             <intent-filter android:priority="1000">
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <!--ACTION_BOOT_COMPLETED for debug test on no root device-->
-                <action android:name="com.carriez.flutter_hbb.DEBUG_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 
@@ -86,6 +92,19 @@
             </intent-filter>
         </activity>
 
+        <!-- NextPOS: "Turn on remote support" from NextPOS's button. Open to start, but it checks
+             the app that opened it (NXTPOSV2-358). -->
+        <activity
+            android:name=".TurnOnSupportActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@style/Transparent">
+            <intent-filter>
+                <action android:name="ca.nextpos.support.action.TURN_ON" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".PermissionRequestTransparentActivity"
             android:excludeFromRecents="true"
@@ -100,6 +119,13 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="@string/foreground_service_special_use_subtype" />
         </service>
+
+        <!-- NextPOS: the private service for the NextPOS apps only. Open to bind, but every call
+             checks the caller's package and signing certificate (NXTPOSV2-358). -->
+        <service
+            android:name=".SupportControlService"
+            android:enabled="true"
+            android:exported="true" />
 
         <service
             android:name=".FloatingWindowService"

@@ -28,4 +28,10 @@ object FFI {
     external fun getBuildinOption(key: String): String
     external fun onClipboardUpdate(clips: ByteBuffer)
     external fun isServiceClipboardEnabled(): Boolean
+    /** NextPOS: the RustDesk ID, signed-in sessions and whether a secret is set, as JSON. Never the secret. */
+    external fun nextposStatus(): String
+    /** NextPOS: the heartbeat's fields (RustDesk ID, secret, secret_made), for our own heartbeat only. */
+    external fun nextposHeartbeatFields(): String
+    /** NextPOS: the store's switch from the app in charge. False if the server hasn't started yet. */
+    external fun nextposSwitch(on: Boolean): Boolean
 }
