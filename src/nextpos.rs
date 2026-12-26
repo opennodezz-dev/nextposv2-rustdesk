@@ -531,7 +531,21 @@ mod tests {
         let at = src.find("let webrtc_viable = ").expect("handle_punch_hole decides webrtc_viable");
         let rule = &src[at..at + src[at..].find(';').unwrap()];
         assert!(rule.contains("&& crate::nextpos::station_answers_webrtc()"), "{rule}");
-        assert!(!rule.contains("||") && !rule.contains("!crate::nextpos::station_answers_webrtc"), "{rule}");
+        assert!(!rule.contains("!crate::nextpos::station_answers_webrtc"), "{rule}");
+        // No `||` at the top level, where it could bypass the check; RustDesk's own `(a || b)` inside brackets is fine.
+        let mut depth = 0i32;
+        let top: String = rule
+            .chars()
+            .filter(|c| {
+                match *c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })
+            .collect();
+        assert!(!top.contains("||"), "{rule}");
         assert!(src.contains("let webrtc_sdp_answer = if webrtc_viable {"), "the answer is gated by it");
     }
 
