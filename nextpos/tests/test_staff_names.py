@@ -12,7 +12,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RUNNER = os.path.join(ROOT, "flutter", "windows", "runner")
 SERVER_PAGE = os.path.join(ROOT, "flutter", "lib", "desktop", "pages", "server_page.dart")
-SHOWN = "NextPOS Remote Support"
+SHOWN = "Broken on purpose"
 
 
 def read(path):
