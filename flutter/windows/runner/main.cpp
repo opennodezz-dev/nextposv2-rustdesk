@@ -173,7 +173,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   std::wstring window_title;
   if (is_cm_page) {
-    window_title = app_name + L" - Connection Manager";
+    // NextPOS (NXTPOSV2RS-89): the session window staff see on the till, in the taskbar and Alt+Tab, is
+    // named for NextPOS, as server_page.dart's kNextposWindowTitle. app_name itself stays "RustDesk": it also
+    // names the settings folder, the service, the pipe and the single-instance lookup above.
+    window_title = L"NextPOS Remote Support";
   } else if (is_install_page) {
     window_title = app_name + L" - Install";
   } else {
