@@ -1,6 +1,7 @@
 # The product is NextPOS and our people are the NextPOS Admin Team (NXTPOSV2-350, NXTPOSV2RS-66).
 # Fails a pull request that adds the former company name to a file, a commit message, or its own title
-# or description. Runs on GitHub's machines with no secrets: pull requests here come from forks.
+# or description, and runs every NextPOS test file. Runs on GitHub's machines with no secrets: pull requests
+# here come from forks.
 name: brand
 on:
   pull_request:
@@ -19,8 +20,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: The check's own tests (NXTPOSV2RS-74)
-        run: python3 nextpos/tests/test_check_brand.py
+      # Every nextpos/tests/test_*.py, found by name, so a new test file runs without editing this workflow
+      # (NXTPOSV2RS-94). The build workflow also runs the APK script's tests before it uses that script.
+      - name: NextPOS's own tests (NXTPOSV2RS-74, NXTPOSV2RS-94)
+        run: python3 -m unittest discover -s nextpos/tests -p 'test_*.py' -v
       - name: Check nothing adds the former company name
         env:
           BASE: origin/${{ github.base_ref }}
